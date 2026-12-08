@@ -1421,6 +1421,70 @@ function convertProperty(converter: Converter, rawProperty: RawProperty): Proper
 }
 
 /**
+ * Resolves the container-path FQN of a (possibly deeply nested) containment navigation property.
+ *
+ * Annotations on containment navigation properties are registered under the container-path form
+ * ("Namespace.Container/EntitySet/NavProp[/NavProp...]") rather than the entity-type-path form.
+ * This walks up the containment chain from `owningTypeFQN`: it returns the container-path directly
+ * when the owning type is exposed by an entity set or singleton; otherwise it finds the contained
+ * navigation property whose target is the owning type, resolves that parent's container-path
+ * recursively, and appends the current segment. A `visited` set guards against cyclic containment.
+ *
+ * @param converter     The converter instance (provides the raw schema).
+ * @param owningTypeFQN The fully-qualified name of the entity type that owns the navigation property.
+ * @param navPropName   The name of the navigation property to append.
+ * @param visited       Set of owning-type FQNs already visited (cycle guard).
+ * @returns The container-path FQN of the navigation property, or `undefined` if it cannot be resolved.
+ */
+function resolveContainerPath(
+    converter: Converter,
+    owningTypeFQN: FullyQualifiedName,
+    navPropName: string,
+    visited: Set<FullyQualifiedName> = new Set()
+): FullyQualifiedName | undefined {
+    if (visited.has(owningTypeFQN)) {
+        return undefined;
+    }
+    visited.add(owningTypeFQN);
+
+    // Base case: the owning type is exposed directly by an entity set or singleton.
+    for (const entitySet of converter.rawSchema.entitySets) {
+        if (entitySet.entityTypeName === owningTypeFQN) {
+            return `${entitySet.fullyQualifiedName}/${navPropName}`;
+        }
+    }
+    for (const singleton of converter.rawSchema.singletons) {
+        if (singleton.entityTypeName === owningTypeFQN) {
+            return `${singleton.fullyQualifiedName}/${navPropName}`;
+        }
+    }
+
+    // Recursive case: the owning type is itself a contained entity type. Find the containment
+    // navigation property that targets it, resolve that parent's container-path, then append.
+    for (const entityType of converter.rawSchema.entityTypes) {
+        for (const navigationProperty of entityType.navigationProperties) {
+            if (
+                isV4NavigationProperty(navigationProperty) &&
+                navigationProperty.containsTarget &&
+                navigationProperty.targetTypeName === owningTypeFQN
+            ) {
+                const parentPath = resolveContainerPath(
+                    converter,
+                    entityType.fullyQualifiedName,
+                    navigationProperty.name,
+                    visited
+                );
+                if (parentPath !== undefined) {
+                    return `${parentPath}/${navPropName}`;
+                }
+            }
+        }
+    }
+
+    return undefined;
+}
+
+/**
  * Converts a NavigationProperty.
  *
  * @param converter   Converter
@@ -1483,44 +1547,38 @@ function convertNavigationProperty(
 
     lazy(converter, convertedNavigationProperty, 'annotations', () => {
         const directAnnotations = converter.getAnnotations(rawNavigationProperty.fullyQualifiedName);
-        if (
-            directAnnotations.length > 0 ||
-            !isV4NavigationProperty(rawNavigationProperty) ||
-            !rawNavigationProperty.containsTarget
-        ) {
+        // Only containment V4 navigation properties can carry annotations under the container-path form.
+        if (!isV4NavigationProperty(rawNavigationProperty) || !rawNavigationProperty.containsTarget) {
             return createAnnotationsObject(converter, rawNavigationProperty, directAnnotations);
         }
 
         // Containment navigation-property annotations may be stored under the container-path form
         // "Namespace.Container/EntitySet/NavProp" rather than the entity-type-path form
-        // "Namespace.EntityType/NavProp". Fall back to the container-path form. The owning entity type
-        // is the prefix of the nav prop FQN, so the entity set / singleton lookup is unambiguous.
+        // "Namespace.EntityType/NavProp". Both forms can be present at the same time: e.g. ABAP RAP
+        // services emit Common.Composition on the entity-type-path form while placing the Capabilities
+        // restrictions (Update/Delete/...) on the container-path form. We therefore MERGE both sets
+        // rather than preferring one — otherwise the presence of any entity-type-path annotation (such
+        // as Composition) would hide the container-path restrictions entirely.
         //
-        // Known limitation: only single-level containment is handled. For deeper nesting
-        // (e.g. "Container/Root/_Child/_GrandChild") the owning type of "_GrandChild" is itself a
-        // contained entity type that is not exposed by any entity set or singleton, so the lookup below
-        // finds no match and the container-path annotations are not resolved.
+        // Containment can be nested arbitrarily deep (e.g. "Container/Root/_Child/_GrandChild"). The
+        // owning type of a nested contained nav property is itself a contained entity type that is not
+        // exposed by any entity set or singleton, so a single-level lookup against entitySets/singletons
+        // is not enough. resolveContainerPath() walks UP the containment chain to build the full
+        // container-path FQN where the annotations are registered.
         const owningTypeFQN = substringBeforeFirst(rawNavigationProperty.fullyQualifiedName, '/');
-        const navPropName = rawNavigationProperty.name;
-
-        for (const entitySet of converter.rawSchema.entitySets) {
-            if (entitySet.entityTypeName === owningTypeFQN) {
-                const containerAnnotations = converter.getAnnotations(`${entitySet.fullyQualifiedName}/${navPropName}`);
-                if (containerAnnotations.length > 0) {
-                    return createAnnotationsObject(converter, rawNavigationProperty, containerAnnotations);
-                }
-            }
+        const containerPath = resolveContainerPath(converter, owningTypeFQN, rawNavigationProperty.name);
+        const containerAnnotations = containerPath !== undefined ? converter.getAnnotations(containerPath) : [];
+        if (containerAnnotations.length === 0) {
+            return createAnnotationsObject(converter, rawNavigationProperty, directAnnotations);
         }
-        for (const singleton of converter.rawSchema.singletons) {
-            if (singleton.entityTypeName === owningTypeFQN) {
-                const containerAnnotations = converter.getAnnotations(`${singleton.fullyQualifiedName}/${navPropName}`);
-                if (containerAnnotations.length > 0) {
-                    return createAnnotationsObject(converter, rawNavigationProperty, containerAnnotations);
-                }
-            }
-        }
-
-        return createAnnotationsObject(converter, rawNavigationProperty, directAnnotations);
+        // Merge: start from the container-path annotations, then add any direct (entity-type-path)
+        // annotations whose term is not already present (direct form wins on genuine term conflicts).
+        const containerTerms = new Set(containerAnnotations.map((annotation) => annotation.term));
+        const mergedAnnotations = [
+            ...containerAnnotations,
+            ...directAnnotations.filter((annotation) => !containerTerms.has(annotation.term))
+        ];
+        return createAnnotationsObject(converter, rawNavigationProperty, mergedAnnotations);
     });
 
     return convertedNavigationProperty;

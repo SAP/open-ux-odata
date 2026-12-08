@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<edmx:Edmx Version="4.0" xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx">
+  <edmx:Reference Uri="https://oasis-tcs.github.io/odata-vocabularies/vocabularies/Org.OData.Capabilities.V1.xml">
+    <edmx:Include Alias="Capabilities" Namespace="Org.OData.Capabilities.V1"/>
+  </edmx:Reference>
+  <edmx:DataServices>
+    <Schema Namespace="test.service" xmlns="http://docs.oasis-open.org/odata/ns/edm">
+      <EntityContainer Name="Container">
+        <EntitySet Name="Root" EntityType="test.service.RootType"/>
+      </EntityContainer>
+      <EntityType Name="RootType">
+        <Key><PropertyRef Name="ID"/></Key>
+        <Property Name="ID" Type="Edm.Guid" Nullable="false"/>
+        <NavigationProperty Name="_Child"
+          Type="Collection(test.service.ChildType)"
+          ContainsTarget="true"/>
+      </EntityType>
+      <!-- ChildType is itself a CONTAINED type (no entity set of its own) and contains _GrandChild. -->
+      <EntityType Name="ChildType">
+        <Key><PropertyRef Name="ID"/></Key>
+        <Property Name="ID" Type="Edm.Guid" Nullable="false"/>
+        <NavigationProperty Name="_GrandChild"
+          Type="Collection(test.service.GrandChildType)"
+          ContainsTarget="true"/>
+      </EntityType>
+      <EntityType Name="GrandChildType">
+        <Key><PropertyRef Name="ID"/></Key>
+        <Property Name="ID" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="Deletable" Type="Edm.Boolean" Nullable="false"/>
+      </EntityType>
+      <!--
+        Restrictions placed on the TWO-LEVEL container-path form of the nav property:
+          Target="Namespace.Container/EntitySet/NavProp/NavProp"
+        The owning type of _GrandChild (ChildType) is a contained type that is NOT exposed by any
+        entity set or singleton, so resolving this requires walking UP the containment chain
+        (GrandChild <- Child <- Root[entity set]). This is the case the single-level fallback missed.
+      -->
+      <Annotations Target="test.service.Container/Root/_Child/_GrandChild">
+        <Annotation Term="Capabilities.DeleteRestrictions">
+          <Record>
+            <PropertyValue Property="Deletable" Path="Deletable"/>
+          </Record>
+        </Annotation>
+        <Annotation Term="Capabilities.UpdateRestrictions">
+          <Record>
+            <PropertyValue Property="Updatable" Bool="false"/>
+          </Record>
+        </Annotation>
+      </Annotations>
+    </Schema>
+  </edmx:DataServices>
+</edmx:Edmx>
