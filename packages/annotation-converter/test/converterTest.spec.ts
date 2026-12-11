@@ -149,6 +149,30 @@ describe('Annotation Converter', () => {
         expect(caps.DeleteRestrictions.Deletable).toBeDefined(); // resolved path target
     });
 
+    it('should merge both annotation forms on a deeply nested (multi-level) containment nav property', async () => {
+        // Combined scenario that actually triggers this PR and requires BOTH fixes together:
+        // Common.Composition on ChildType/_GrandChild (entity-type-path form) AND Capabilities on
+        // Container/Root/_Child/_GrandChild (two-level container-path form). Resolving the container
+        // path needs the containment-chain walk, and keeping Composition needs the merge. A regression
+        // in either path would be caught here but not by the single-fix tests above.
+        const parsedMetadata = parse(await loadFixture('v4/containment-capabilities-nested-both-forms.xml'));
+        const convertedTypes = convert(parsedMetadata);
+
+        const childType = convertedTypes.entityTypes.find((et) => et.fullyQualifiedName === 'test.service.ChildType');
+        expect(childType).toBeDefined();
+
+        const grandChildNavProp = childType!.navigationProperties.find((np) => np.name === '_GrandChild');
+        expect(grandChildNavProp).toBeDefined();
+
+        const annotations = grandChildNavProp!.annotations as any;
+        // entity-type-path annotation is preserved
+        expect(annotations.Common?.Composition).toBeDefined();
+        // container-path restrictions are resolved through the containment chain and merged in
+        expect(annotations.Capabilities?.DeleteRestrictions).toBeDefined();
+        expect(annotations.Capabilities?.DeleteRestrictions.Deletable).toBeDefined();
+        expect(annotations.Capabilities?.UpdateRestrictions?.Updatable).toBe(false);
+    });
+
     it('can convert EDMX with multiple schemas', async () => {
         const parsedEDMX = parse(await loadFixture('northwind.metadata.xml'));
         const convertedTypes = convert(parsedEDMX);
