@@ -1,5 +1,11 @@
 # @sap-ux/ui5-middleware-fe-mockserver
 
+## 2.4.20
+
+### Patch Changes
+
+-   @sap-ux/fe-mockserver-core@1.8.1
+
 ## 2.4.19
 
 ### Patch Changes

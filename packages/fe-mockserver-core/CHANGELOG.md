@@ -1,5 +1,12 @@
 # @sap-ux/fe-mockserver-core
 
+## 1.8.1
+
+### Patch Changes
+
+-   Updated dependencies [367a631]
+    -   @sap-ux/annotation-converter@0.10.24
+
 ## 1.8.0
 
 ### Minor Changes
