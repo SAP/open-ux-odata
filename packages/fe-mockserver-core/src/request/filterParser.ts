@@ -430,11 +430,16 @@ export class FilterParser extends EmbeddedActionsParser {
     }
 }
 
+let filterParserInstance: FilterParser | undefined;
+
 export function parseFilter(filterParameters: string | null) {
     if (!filterParameters) {
         return undefined;
     }
-    const parser = new FilterParser();
+    // Building a chevrotain parser (performSelfAnalysis) is expensive, so a single instance is reused.
+    // This is safe because parsing is synchronous and setting "input" resets the parser state and errors.
+    filterParserInstance ??= new FilterParser();
+    const parser = filterParserInstance;
     const lexingResult = FilterLexer.tokenize(filterParameters);
     // "input" is a setter which will reset the parser's state.
     parser.input = lexingResult.tokens;

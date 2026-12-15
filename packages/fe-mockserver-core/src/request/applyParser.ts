@@ -734,11 +734,16 @@ type AggregateProperty = {
     sourceProperty: string;
 };
 
+let applyParserInstance: ApplyParser | undefined;
+
 export function parseApply(applyParameters: string | null): TransformationDefinition[] | undefined {
     if (!applyParameters) {
         return undefined;
     }
-    const parser = new ApplyParser();
+    // Building a chevrotain parser (performSelfAnalysis) is expensive, so a single instance is reused.
+    // This is safe because parsing is synchronous and setting "input" resets the parser state and errors.
+    applyParserInstance ??= new ApplyParser();
+    const parser = applyParserInstance;
     const lexingResult = SearchLexer.tokenize(applyParameters);
     parser.input = lexingResult.tokens;
     const output = parser.applyExpr();
