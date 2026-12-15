@@ -124,4 +124,21 @@ describe('logRequests', () => {
         expect(calls2.some((msg) => msg.includes('Handling GET request for: /RootElement'))).toBe(true);
         expect(calls2.some((msg) => msg.includes('Response Data:'))).toBe(true);
     });
+
+    it('does not log or serialize response data when logging is disabled', async () => {
+        // ensure only output of this test is checked
+        stdoutWriteSpy.mockClear();
+        const stringifySpy = jest.spyOn(JSON, 'stringify');
+        try {
+            const response = await fetch('http://localhost:33334/sap/fe/core/mock/log/RootElement');
+            expect(response.status).toBe(200);
+
+            const calls = stdoutWriteSpy.mock.calls.map((call) => call[0]);
+            expect(calls.some((msg) => msg.includes('Response Data:'))).toBe(false);
+            // pretty-printed serialization (null, 2) is only used for log messages
+            expect(stringifySpy.mock.calls.some((call) => call[2] === 2)).toBe(false);
+        } finally {
+            stringifySpy.mockRestore();
+        }
+    });
 });

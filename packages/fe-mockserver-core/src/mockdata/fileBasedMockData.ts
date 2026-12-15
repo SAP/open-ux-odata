@@ -87,13 +87,46 @@ function getNodeProperty(aggregationAnnotation: RecursiveHierarchy) {
     return getPathOrPropertyPath(nodeProperty);
 }
 
-function deleteData(currentNode: any, deepProperty: string) {
+type HierarchyCleanupProperty = {
+    /** Full property path, e.g. `DrillState` or `Hierarchy/DrillState` */
+    path: string;
+    /** Path segment holding the property (undefined for top-level properties) */
+    parentSegment: string | undefined;
+    /** Last path segment, i.e. the property to remove */
+    lastSegment: string;
+};
+
+/**
+ * Splits a hierarchy property path once so that it can be removed from many rows without re-parsing the path.
+ *
+ * @param deepProperty the property path, segments separated by `/`
+ * @returns the pre-computed path information
+ */
+function toHierarchyCleanupProperty(deepProperty: string): HierarchyCleanupProperty {
     const deepPropertyPath = deepProperty.split('/');
-    let subNode = currentNode;
-    for (const deepPropertyPart of deepPropertyPath.slice(0, deepPropertyPath.length - 1)) {
-        subNode = currentNode[deepPropertyPart];
+    return {
+        path: deepProperty,
+        parentSegment: deepPropertyPath.length > 1 ? deepPropertyPath[deepPropertyPath.length - 2] : undefined,
+        lastSegment: deepPropertyPath[deepPropertyPath.length - 1]
+    };
+}
+
+/**
+ * Removes a (potentially deep) property from a mock data row.
+ * Behaves like the previous implementation: for deep paths the property is removed from `currentNode[parentSegment]`.
+ *
+ * @param currentNode the mock data row
+ * @param property the pre-computed property path information
+ */
+function deleteData(currentNode: any, property: HierarchyCleanupProperty) {
+    const subNode = property.parentSegment === undefined ? currentNode : currentNode[property.parentSegment];
+    // Only delete when present, as this runs for every row on every access of the entity set
+    if (subNode && Object.prototype.hasOwnProperty.call(subNode, property.lastSegment)) {
+        delete subNode[property.lastSegment];
     }
-    delete subNode[deepPropertyPath[deepPropertyPath.length - 1]];
+    if (property.parentSegment !== undefined && Object.prototype.hasOwnProperty.call(currentNode, property.path)) {
+        delete currentNode[property.path];
+    }
 }
 
 function compareRowData(
@@ -205,43 +238,40 @@ export class FileBasedMockData {
         const hierarchies = Object.keys(allAggregations).filter((aggregationName) =>
             aggregationName.startsWith('RecursiveHierarchy')
         );
+        if (hierarchies.length === 0 || !this._mockData.forEach) {
+            return;
+        }
+        // Resolve and split the hierarchy property paths once per call instead of once per row and property
+        const propertiesToCleanup: HierarchyCleanupProperty[] = [];
         for (const aggregationName of hierarchies) {
             const aggregationDefinition: RecursiveHierarchy = allAggregations[
                 aggregationName as keyof typeof allAggregations
             ] as RecursiveHierarchy;
             const hierarchyDefinition = this.getHierarchyDefinition(aggregationDefinition.qualifier, true);
-            if (this._mockData.forEach) {
-                this._mockData.forEach((mockLine) => {
-                    this.cleanupHierarchyData(mockLine, hierarchyDefinition);
-                });
+            propertiesToCleanup.push(...this.getHierarchyCleanupProperties(hierarchyDefinition));
+        }
+        if (propertiesToCleanup.length === 0) {
+            return;
+        }
+        for (const mockLine of this._mockData) {
+            for (const property of propertiesToCleanup) {
+                deleteData(mockLine, property);
             }
         }
     }
-    private cleanupHierarchyData(mockEntry: any, hierarchyDefinition: Omit<HierarchyDefinition, 'sourceReference'>) {
-        if (hierarchyDefinition.matchedProperty) {
-            deleteData(mockEntry, hierarchyDefinition.matchedProperty);
-            delete mockEntry[hierarchyDefinition.matchedProperty];
-        }
-        if (hierarchyDefinition.matchedDescendantCountProperty) {
-            deleteData(mockEntry, hierarchyDefinition.matchedDescendantCountProperty);
-            delete mockEntry[hierarchyDefinition.matchedDescendantCountProperty];
-        }
-        if (hierarchyDefinition.limitedDescendantCountProperty) {
-            deleteData(mockEntry, hierarchyDefinition.limitedDescendantCountProperty);
-            delete mockEntry[hierarchyDefinition.limitedDescendantCountProperty];
-        }
-        if (hierarchyDefinition.drillStateProperty) {
-            deleteData(mockEntry, hierarchyDefinition.drillStateProperty);
-            delete mockEntry[hierarchyDefinition.drillStateProperty];
-        }
-        if (hierarchyDefinition.distanceFromRootProperty) {
-            deleteData(mockEntry, hierarchyDefinition.distanceFromRootProperty);
-            delete mockEntry[hierarchyDefinition.distanceFromRootProperty];
-        }
-        if (hierarchyDefinition.limitedRankProperty) {
-            deleteData(mockEntry, hierarchyDefinition.limitedRankProperty);
-            delete mockEntry[hierarchyDefinition.limitedRankProperty];
-        }
+    private getHierarchyCleanupProperties(
+        hierarchyDefinition: Omit<HierarchyDefinition, 'sourceReference'>
+    ): HierarchyCleanupProperty[] {
+        return [
+            hierarchyDefinition.matchedProperty,
+            hierarchyDefinition.matchedDescendantCountProperty,
+            hierarchyDefinition.limitedDescendantCountProperty,
+            hierarchyDefinition.drillStateProperty,
+            hierarchyDefinition.distanceFromRootProperty,
+            hierarchyDefinition.limitedRankProperty
+        ]
+            .filter((propertyPath): propertyPath is string => !!propertyPath)
+            .map(toHierarchyCleanupProperty);
     }
 
     async addEntry(mockEntry: any, _odataRequest: ODataRequest): Promise<void> {

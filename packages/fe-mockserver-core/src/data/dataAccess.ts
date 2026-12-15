@@ -137,8 +137,17 @@ export class DataAccess implements DataAccessInterface {
         }
     }
 
-    private logResponse(message: string, odataRequest: ODataRequest) {
+    /**
+     * Logs a response message if response logging is enabled.
+     * The message is passed as a function so that potentially expensive serialization of the response data
+     * only happens when the message is actually logged.
+     *
+     * @param getMessage Function returning the message to log
+     * @param odataRequest The OData request
+     */
+    private logResponse(getMessage: () => string, odataRequest: ODataRequest) {
         if (this.logResponses || odataRequest.forceLog) {
+            const message = getMessage();
             if (this.debug) {
                 this.log.info(message);
             } else {
@@ -244,7 +253,7 @@ export class DataAccess implements DataAccessInterface {
                         odataRequest,
                         odataRequest.queryPath[i - 1].keys
                     );
-                    this.logResponse(`Response Data: ${JSON.stringify(result, null, 2)}`, odataRequest);
+                    this.logResponse(() => `Response Data: ${JSON.stringify(result, null, 2)}`, odataRequest);
                     return result;
                 }
                 const collecfqActionName = `${actionName}(Collection(${currentEntityType.fullyQualifiedName}))`;
@@ -263,7 +272,7 @@ export class DataAccess implements DataAccessInterface {
                         odataRequest,
                         odataRequest.queryPath[i - 1].keys
                     );
-                    this.logResponse(`Response Data: ${JSON.stringify(result, null, 2)}`, odataRequest);
+                    this.logResponse(() => `Response Data: ${JSON.stringify(result, null, 2)}`, odataRequest);
                     return result;
                 }
                 // Fallback with local resolving, useful for function where the FQN also include all parameter types
@@ -276,7 +285,7 @@ export class DataAccess implements DataAccessInterface {
                     const result = await (
                         await this.getMockEntitySet(entitySetName)
                     ).executeAction(functionDefinition, actionData, odataRequest, odataRequest.queryPath[i - 1].keys);
-                    this.logResponse(`Response Data: ${JSON.stringify(result, null, 2)}`, odataRequest);
+                    this.logResponse(() => `Response Data: ${JSON.stringify(result, null, 2)}`, odataRequest);
                     return result;
                 }
             }
@@ -323,7 +332,7 @@ export class DataAccess implements DataAccessInterface {
                                 outData = enrichElement(returnEntitySet ?? targetEntitySet, outData);
                             }
                         }
-                        this.logResponse(`Response Data: ${JSON.stringify(outData, null, 2)}`, odataRequest);
+                        this.logResponse(() => `Response Data: ${JSON.stringify(outData, null, 2)}`, odataRequest);
 
                         return outData;
                     }
@@ -368,7 +377,7 @@ export class DataAccess implements DataAccessInterface {
                         odataRequest.queryPath[0].keys || {},
                         odataRequest
                     );
-                    this.logResponse(`Response Data: ${JSON.stringify(result, null, 2)}`, odataRequest);
+                    this.logResponse(() => `Response Data: ${JSON.stringify(result, null, 2)}`, odataRequest);
                     return result;
                 }
             } else {
@@ -612,6 +621,10 @@ export class DataAccess implements DataAccessInterface {
         this.logRequest(`Applying Select: ${JSON.stringify(selectDefinition)}`, odataRequest);
         if (selectDefinition['*']) {
             // $select=*: all properties + expanded navigation properties
+            // Name lookups are done via Sets: by_name() scans the whole array for every property that isn't one
+            const navigationPropertyNames = new Set<string>(
+                entityType.navigationProperties.map((property) => property.name)
+            );
             const selectedNavigationProperties = new Set<string>(
                 entityType.navigationProperties
                     .map((property) => property.name)
@@ -630,8 +643,7 @@ export class DataAccess implements DataAccessInterface {
                 Object.keys(record)
                     .filter(
                         (property) =>
-                            entityType.navigationProperties.by_name(property) &&
-                            !selectedNavigationProperties.has(property)
+                            navigationPropertyNames.has(property) && !selectedNavigationProperties.has(property)
                     )
                     .forEach((property) => delete record[property]);
             }
@@ -641,10 +653,11 @@ export class DataAccess implements DataAccessInterface {
                 selectDefinition['@odata.etag'] = this.validateETag;
             }
 
+            const keyNames = new Set<string>(entityType.keys.map((key) => key.name));
             for (const record of dataArray) {
                 // neither part of $select nor a key property --> delete
                 Object.keys(record)
-                    .filter((property) => !selectDefinition[property] && !entityType.keys.by_name(property))
+                    .filter((property) => !selectDefinition[property] && !keyNames.has(property))
                     .forEach((property) => delete record[property]);
             }
         }
@@ -1117,7 +1130,7 @@ export class DataAccess implements DataAccessInterface {
             }
         }
 
-        this.logResponse(`Response Data: ${JSON.stringify(data, null, 2)}`, odataRequest);
+        this.logResponse(() => `Response Data: ${JSON.stringify(data, null, 2)}`, odataRequest);
         return data;
     }
 
@@ -1214,7 +1227,7 @@ export class DataAccess implements DataAccessInterface {
             odataRequest,
             true
         );
-        this.logResponse(`Response Data: ${JSON.stringify(resultData, null, 2)}`, odataRequest);
+        this.logResponse(() => `Response Data: ${JSON.stringify(resultData, null, 2)}`, odataRequest);
         if (this.validateETag && !Array.isArray(resultData) && mockEntitySet.isDraft()) {
             odataRequest.setETag(resultData['@odata.etag']);
         }
@@ -1288,7 +1301,7 @@ export class DataAccess implements DataAccessInterface {
                     }
                     data[lastNavPropName].push(postData);
                 }
-                this.logResponse(`Response Data: ${JSON.stringify(postData, null, 2)}`, odataRequest);
+                this.logResponse(() => `Response Data: ${JSON.stringify(postData, null, 2)}`, odataRequest);
                 return postData;
             }
         } else if (parentEntitySet) {
@@ -1335,7 +1348,7 @@ export class DataAccess implements DataAccessInterface {
             if (this.validateETag && !Array.isArray(postData) && mockEntitySet.isDraft()) {
                 odataRequest.setETag(postData['@odata.etag']);
             }
-            this.logResponse(`Response Data: ${JSON.stringify(postData, null, 2)}`, odataRequest);
+            this.logResponse(() => `Response Data: ${JSON.stringify(postData, null, 2)}`, odataRequest);
             return postData;
         } else {
             throw new Error('Unknown Entity Set' + entitySetName);

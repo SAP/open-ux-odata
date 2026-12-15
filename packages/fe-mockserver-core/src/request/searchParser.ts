@@ -67,11 +67,16 @@ export class SearchParser extends EmbeddedActionsParser {
         this.performSelfAnalysis();
     }
 }
+let searchParserInstance: SearchParser | undefined;
+
 export function parseSearch(searchParameters: string | null): string[] {
     if (!searchParameters) {
         return [];
     }
-    const parser = new SearchParser();
+    // Building a chevrotain parser (performSelfAnalysis) is expensive, so a single instance is reused.
+    // This is safe because parsing is synchronous and setting "input" resets the parser state and errors.
+    searchParserInstance ??= new SearchParser();
+    const parser = searchParserInstance;
     const lexingResult = SearchLexer.tokenize(searchParameters);
     parser.input = lexingResult.tokens;
     const output = parser.searchExpression();

@@ -127,4 +127,82 @@ describe('File Based Mock Data', () => {
             sourceReference: 'myNavProp_ID'
         });
     });
+
+    describe('cleanupHierarchies', () => {
+        const propertyPath = (value: string) => ({ type: 'PropertyPath', value });
+        const createEntityType = (withHierarchy: boolean): any => ({
+            name: 'HierarchyEntity',
+            keys: [{ name: 'ID' }],
+            entityProperties: [],
+            annotations: withHierarchy
+                ? {
+                      Aggregation: {
+                          'RecursiveHierarchy#Tree': { qualifier: 'Tree' }
+                      },
+                      Hierarchy: {
+                          'RecursiveHierarchy#Tree': {
+                              DrillState: propertyPath('DrillState'),
+                              DistanceFromRoot: propertyPath('Hierarchy/DistanceFromRoot'),
+                              Matched: propertyPath('Matched')
+                          }
+                      }
+                  }
+                : {}
+        });
+        const mockDataEntitySet: any = { isV4: () => true };
+
+        it('removes top-level and deep hierarchy properties and keeps the rest', async () => {
+            const rows = [
+                {
+                    ID: '1',
+                    Name: 'Root',
+                    DrillState: 'expanded',
+                    Matched: true,
+                    Hierarchy: { DistanceFromRoot: 0, Other: 'keep' },
+                    'Hierarchy/DistanceFromRoot': 0
+                },
+                { ID: '2', Name: 'Child', DrillState: 'leaf', Hierarchy: { DistanceFromRoot: 1 } }
+            ];
+            const fileBasedData = new FileBasedMockData(rows, createEntityType(true), mockDataEntitySet, 'default');
+            const allEntries = await fileBasedData.getAllEntries({} as any);
+
+            expect(allEntries).toEqual([
+                { ID: '1', Name: 'Root', Hierarchy: { Other: 'keep' } },
+                { ID: '2', Name: 'Child', Hierarchy: {} }
+            ]);
+        });
+
+        it('does not fail when the parent of a deep hierarchy property is missing', async () => {
+            const rows = [{ ID: '1', DrillState: 'leaf' }];
+            const fileBasedData = new FileBasedMockData(rows, createEntityType(true), mockDataEntitySet, 'default');
+
+            expect(await fileBasedData.getAllEntries({} as any)).toEqual([{ ID: '1' }]);
+        });
+
+        it('removes hierarchy properties added after construction on the next cleanup', async () => {
+            const fileBasedData = new FileBasedMockData(
+                [{ ID: '1', Hierarchy: {} }],
+                createEntityType(true),
+                mockDataEntitySet,
+                'default'
+            );
+            const [row] = await fileBasedData.getAllEntries({} as any, true);
+            row.DrillState = 'collapsed';
+            row.Matched = false;
+            row.Hierarchy.DistanceFromRoot = 3;
+
+            fileBasedData.cleanupHierarchies();
+
+            expect(await fileBasedData.getAllEntries({} as any)).toEqual([{ ID: '1', Hierarchy: {} }]);
+        });
+
+        it('leaves data untouched for entity types without a recursive hierarchy', async () => {
+            const rows = [{ ID: '1', DrillState: 'expanded', Matched: true }];
+            const fileBasedData = new FileBasedMockData(rows, createEntityType(false), mockDataEntitySet, 'default');
+
+            fileBasedData.cleanupHierarchies();
+
+            expect(await fileBasedData.getAllEntries({} as any)).toEqual(rows);
+        });
+    });
 });
