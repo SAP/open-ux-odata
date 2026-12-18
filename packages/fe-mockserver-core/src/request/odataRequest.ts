@@ -4,7 +4,7 @@ import merge from 'lodash.merge';
 import { parse } from 'query-string';
 import type { URLSearchParams } from 'url';
 import { URL } from 'url';
-import { ExecutionError } from '../data/common';
+import { ExecutionError, isValidTenantId } from '../data/common';
 import type { DataAccess } from '../data/dataAccess';
 import type { TransformationDefinition } from './applyParser';
 import { parseApply } from './applyParser';
@@ -479,6 +479,9 @@ export default class ODataRequest {
 
     public async handleRequest() {
         try {
+            if (!isValidTenantId(this.tenantId)) {
+                throw new ExecutionError('Invalid tenant identifier', 400, null, false);
+            }
             switch (this.requestContent.method) {
                 case 'PATCH':
                 case 'MERGE':

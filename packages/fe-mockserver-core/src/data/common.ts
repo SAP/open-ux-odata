@@ -121,6 +121,10 @@ export interface ServiceRegistryInterface {
 /**
  *
  */
+export function isValidTenantId(tenantId: string): boolean {
+    return !/[\/\\\0]/.test(tenantId);
+}
+
 export class ExecutionError extends Error {
     statusCode: number;
     messageData: object;

@@ -10,7 +10,7 @@ import type { FilterExpression, FilterMethodCall, LambdaExpression } from '../..
 import type { KeyDefinitions } from '../../request/odataRequest';
 import ODataRequest from '../../request/odataRequest';
 import type { DataAccessInterface, EntitySetInterface } from '../common';
-import { ExecutionError, getData } from '../common';
+import { ExecutionError, getData, isValidTenantId } from '../common';
 import type { DataAccess } from '../dataAccess';
 import type { ServiceRegistry } from '../serviceRegistry';
 
@@ -156,6 +156,9 @@ function createTenantDataLoader(
     generateMockData?: boolean
 ) {
     return function (contextId: string) {
+        if (!isValidTenantId(contextId)) {
+            throw new ExecutionError('Invalid tenant identifier', 400, null, false);
+        }
         if (dataAccess.fileLoader.syncSupported()) {
             const fileNameSuffix = contextId === 'tenant-default' ? '' : `-${contextId.replace('tenant-', '')}`;
             const targetFile = join(mockDataRootFolder, entity + fileNameSuffix) + '.json';
@@ -347,6 +350,9 @@ export class MockDataEntitySet implements EntitySetInterface {
     }
 
     public getMockData(contextId: string): FileBasedMockData {
+        if (!isValidTenantId(contextId)) {
+            throw new ExecutionError('Invalid tenant identifier', 400, null, false);
+        }
         if (!Object.prototype.hasOwnProperty.apply(this.contextBasedMockData, [contextId])) {
             if (this._rootMockDataFn) {
                 let mockDataFn = this._rootMockDataFn;

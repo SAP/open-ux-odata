@@ -4,6 +4,7 @@ import Router from 'router';
 import type { ServiceConfig } from '../../../src';
 import type { EntitySetInterface } from '../../../src/data/common';
 import { DataAccess } from '../../../src/data/dataAccess';
+import { MockDataEntitySet } from '../../../src/data/entitySets/entitySet';
 import { ODataMetadata } from '../../../src/data/metadata';
 import { ServiceRegistry } from '../../../src/data/serviceRegistry';
 import FileSystemLoader from '../../../src/plugins/fileSystemLoader';
@@ -65,6 +66,68 @@ describe('Tenant-Only Mock Data', () => {
         const mockData200 = (await tenantOnlyEntitySet.getMockData('tenant-200').getAllEntries(request200)) as any[];
         expect(mockData200).toHaveLength(1);
         expect(mockData200[0].name).toBe('Tenant 200 Entity 3');
+    });
+
+    it.each(['tenant-/../MySecondEntity', 'tenant-/../../package', 'tenant-..\\MySecondEntity', 'tenant-\0'])(
+        'rejects path separators and null bytes in tenant identifiers before file access: %s',
+        (tenantId) => {
+            const exists = jest.spyOn(fileLoader, 'existsSync');
+            const load = jest.spyOn(fileLoader, 'loadFileSync');
+            try {
+                expect(() => tenantOnlyEntitySet.getMockData(tenantId)).toThrow('Invalid tenant identifier');
+                expect(exists).not.toHaveBeenCalled();
+                expect(load).not.toHaveBeenCalled();
+            } finally {
+                exists.mockRestore();
+                load.mockRestore();
+            }
+        }
+    );
+
+    it('rejects invalid tenants before calling a contributor', async () => {
+        const entity = await dataAccess.getMockEntitySet('MyRootEntity');
+        const initialData = jest.spyOn((entity as any)._rootMockDataFn, 'getInitialDataSet');
+        try {
+            expect(() => entity.getMockData('tenant-/../MySecondEntity')).toThrow('Invalid tenant identifier');
+            expect(initialData).not.toHaveBeenCalled();
+        } finally {
+            initialData.mockRestore();
+        }
+    });
+
+    it('rejects invalid tenants when the JSON loader is called directly', async () => {
+        const contributor = (await MockDataEntitySet.read(
+            baseDir,
+            'TenantOnlyEntity',
+            false,
+            false,
+            false,
+            dataAccess
+        )) as any;
+        const exists = jest.spyOn(fileLoader, 'existsSync');
+        try {
+            expect(() => contributor.getInitialDataSet('tenant-/../MySecondEntity')).toThrow(
+                'Invalid tenant identifier'
+            );
+            expect(exists).not.toHaveBeenCalled();
+        } finally {
+            exists.mockRestore();
+        }
+    });
+
+    it('rejects invalid tenants before calling action handlers', async () => {
+        const performAction = jest.spyOn(dataAccess, 'performAction');
+        try {
+            const request = new ODataRequest(
+                { method: 'POST', url: '/MyRootEntity', tenantId: 'tenant-/../MySecondEntity' },
+                dataAccess
+            );
+            await request.handleRequest();
+            expect(request.statusCode).toBe(400);
+            expect(performAction).not.toHaveBeenCalled();
+        } finally {
+            performAction.mockRestore();
+        }
     });
 
     it('returns empty array for tenant without specific file', async () => {

@@ -8,6 +8,7 @@ import Router from 'router';
 import { URL } from 'url';
 import { brotliDecompressSync, gunzipSync, inflateSync } from 'zlib';
 import type { ServiceConfigEx } from '../api';
+import { isValidTenantId } from '../data/common';
 import type { DataAccess } from '../data/dataAccess';
 import { ODataMetadata } from '../data/metadata';
 import { getLogger } from '../logger';
@@ -57,6 +58,20 @@ export async function serviceRouter(service: ServiceConfigEx, dataAccess: DataAc
     const router = new Router();
     const log = service.logger ?? getLogger('server:ux-fe-mockserver', !!service.debug);
     router.use(disableCache);
+    router.use((req: IncomingMessageWithTenant, res, next) => {
+        req.tenantId = req.originalUrl?.startsWith('/tenant-') ? req.originalUrl.split('/')[1] : 'tenant-default';
+        if (req.originalUrl?.includes('sap-client')) {
+            const parsedUrl = new URL(`http://dummy${req.originalUrl}`);
+            req.tenantId = `tenant-${parsedUrl.searchParams.get('sap-client')}`;
+        }
+        if (!isValidTenantId(req.tenantId)) {
+            res.statusCode = 400;
+            res.setHeader('content-type', 'text/plain');
+            res.end('Invalid tenant identifier');
+            return;
+        }
+        next();
+    });
     router.head('/', (_req: IncomingMessage, res: ServerResponse, next) => {
         addCSRFTokenIfRequested(_req, res); //HEAD use case
         next();
@@ -201,13 +216,6 @@ export async function serviceRouter(service: ServiceConfigEx, dataAccess: DataAc
     // Standard processing for the incoming message
     router.use((req: IncomingMessageWithTenant, res, next) => {
         const parser = raw({ type: '*/*' });
-        const tenantId = req.originalUrl?.startsWith('/tenant-') ? req.originalUrl?.split('/')[1] : 'tenant-default';
-        req.tenantId = tenantId;
-        const sapClient = req.originalUrl?.includes('sap-client');
-        if (sapClient) {
-            const parsedUrl = new URL(`http://dummy${req.originalUrl}`);
-            req.tenantId = `tenant-${parsedUrl.searchParams.get('sap-client')}`;
-        }
         parser(req, res, function () {
             if (
                 (req as any).body === null ||
