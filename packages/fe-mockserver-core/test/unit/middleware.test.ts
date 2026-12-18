@@ -4,6 +4,7 @@ import type { Server } from 'http';
 import * as http from 'http';
 import * as path from 'path';
 import FEMockserver, { type MockserverConfiguration } from '../../src';
+import { DataAccess } from '../../src/data/dataAccess';
 import FileSystemLoader from '../../src/plugins/fileSystemLoader';
 import { getJsonFromMultipartContent, getStatusAndHeadersFromMultipartContent } from '../../test/unit/__testData/utils';
 import { ODataV4Requestor } from './__testData/Requestor';
@@ -101,6 +102,60 @@ describe('V4 Requestor', function () {
         const dataRes3 = await dataRequestor.getList<any>('/RootElement').executeAsJsonBatch();
         expect(dataRes3.length).toBe(4);
     });
+    it.each(['/../RootElement', '/../../package', '..\\RootElement'])(
+        'rejects sap-client path traversal: %s',
+        async (sapClient) => {
+            const url = new URL('http://localhost:33331/sap/fe/core/mock/action/SubElement');
+            url.searchParams.set('sap-client', sapClient);
+            const response = await fetch(url);
+            expect(response.status).toBe(400);
+            expect(await response.text()).toContain('Invalid tenant identifier');
+        }
+    );
+
+    it('rejects invalid clients before invoking contributors and action handlers', async () => {
+        const performAction = jest.spyOn(DataAccess.prototype, 'performAction');
+        try {
+            for (const [method, path] of [
+                ['GET', '/RootElement'],
+                ['POST', '/RootElement(ID=1,IsActiveEntity=true)/sap.fe.core.ActionVisibility.boundActionReturnsVoid']
+            ]) {
+                const url = new URL(`http://localhost:33331/sap/fe/core/mock/action${path}`);
+                url.searchParams.set('sap-client', '/../RootElement');
+                const response = await fetch(url, { method });
+                expect(response.status).toBe(400);
+            }
+            expect(performAction).not.toHaveBeenCalled();
+        } finally {
+            performAction.mockRestore();
+        }
+    });
+
+    it.each(['json', 'multipart'])('rejects invalid clients before executing %s batch parts', async (format) => {
+        const performAction = jest.spyOn(DataAccess.prototype, 'performAction');
+        try {
+            const url = new URL('http://localhost:33331/sap/fe/core/mock/action/$batch');
+            url.searchParams.set('sap-client', '/../RootElement');
+            const json = format === 'json';
+            const response = await fetch(url, {
+                method: 'POST',
+                headers: { 'content-type': json ? 'application/json' : 'multipart/mixed; boundary=batch_test' },
+                body: json
+                    ? JSON.stringify({
+                          requests: [
+                              { id: '1', method: 'GET', url: '/RootElement' },
+                              { id: '2', method: 'GET', url: '/SubElement' }
+                          ]
+                      })
+                    : '--batch_test\r\nContent-Type: application/http\r\nContent-Transfer-Encoding: binary\r\n\r\nGET /RootElement HTTP/1.1\r\n\r\n--batch_test\r\nContent-Type: application/http\r\nContent-Transfer-Encoding: binary\r\n\r\nGET /SubElement HTTP/1.1\r\n\r\n--batch_test--\r\n'
+            });
+            expect(response.status).toBe(400);
+            expect(performAction).not.toHaveBeenCalled();
+        } finally {
+            performAction.mockRestore();
+        }
+    });
+
     it('can get some data from the plugin', async () => {
         const dataRequestor = new ODataV4Requestor('http://localhost:33331/sap/fe/core/mock/plugin');
         const dataRes = await dataRequestor.getList<any>('/RootElement').execute();
