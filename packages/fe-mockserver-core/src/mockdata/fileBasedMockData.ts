@@ -188,7 +188,8 @@ export class FileBasedMockData {
                 mockEntry.hasOwnProperty(prop.name) &&
                 ['Edm.DateTime', 'Edm.DateTimeOffset'].includes(prop.type)
             ) {
-                if (mockEntry[prop.name] !== '' && !mockEntry[prop.name]?.startsWith('/Date(')) {
+                // Empty values must stay empty, new Date(null) would turn them into 1970-01-01
+                if (mockEntry[prop.name] && !mockEntry[prop.name].startsWith('/Date(')) {
                     mockEntry[prop.name] = '/Date(' + new Date(mockEntry[prop.name]).getTime() + ')/';
                 }
             }

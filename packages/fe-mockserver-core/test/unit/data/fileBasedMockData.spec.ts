@@ -127,4 +127,36 @@ describe('File Based Mock Data', () => {
             sourceReference: 'myNavProp_ID'
         });
     });
+
+    describe('OData V2 dates', () => {
+        let v2Metadata!: ODataMetadata;
+        const v2EntitySet = { isV4: () => false } as any;
+
+        beforeAll(async () => {
+            const v2Dir = join(__dirname, '..', 'v2', 'services', 'productSample');
+            const edmx = await metadataProvider.loadMetadata(join(v2Dir, 'metadata.xml'));
+            v2Metadata = await ODataMetadata.parse(edmx, baseUrl + '/$metadata');
+        });
+
+        it.each([
+            ['Edm.DateTimeOffset', 'SEPMRA_C_PD_ProductType', 'StartingSaleDate'],
+            ['Edm.DateTime', 'SEPMRA_C_PD_ProductSalesDataType', 'DeliveryCalendarDate']
+        ])('keeps empty %s values and converts the others', async (type, entityTypeName, propertyName) => {
+            const entityType = v2Metadata.getEntityType(entityTypeName)!;
+            expect(entityType.entityProperties.by_name(propertyName)?.type).toBe(type);
+
+            const values = [null, undefined, '', '/Date(1159660800000)/', '2006-10-01T00:00:00Z'];
+            const mockData = values.map((value) => ({ [propertyName]: value }));
+            const fileBasedData = new FileBasedMockData(mockData, entityType, v2EntitySet, 'default');
+
+            const allEntries = await fileBasedData.getAllEntries({} as any);
+            expect(allEntries.map((entry) => entry[propertyName])).toEqual([
+                null,
+                undefined,
+                '',
+                '/Date(1159660800000)/',
+                '/Date(1159660800000)/'
+            ]);
+        });
+    });
 });
