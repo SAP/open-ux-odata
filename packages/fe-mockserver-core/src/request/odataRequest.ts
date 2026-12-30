@@ -1,9 +1,7 @@
 import balanced from 'balanced-match';
 import type { IncomingHttpHeaders } from 'http';
 import merge from 'lodash.merge';
-import { parse } from 'query-string';
-import type { URLSearchParams } from 'url';
-import { URL } from 'url';
+import { URL, URLSearchParams } from 'url';
 import { ExecutionError } from '../data/common';
 import type { DataAccess } from '../data/dataAccess';
 import type { TransformationDefinition } from './applyParser';
@@ -300,7 +298,11 @@ export default class ODataRequest {
                 if (this.dataAccess.getMetadata().getVersion() === '4.0') {
                     const { pre: name, body: parameters } = balanced('(', ')', property) ?? { pre: property, body: '' };
                     const parameterSplit = this.splitProperties(parameters, ';');
-                    const queryPart = parameterSplit.reduce((acc: {}, split) => Object.assign(acc, parse(split)), {});
+                    const queryPart = parameterSplit.reduce(
+                        (acc: Record<string, string>, split) =>
+                            Object.assign(acc, Object.fromEntries(new URLSearchParams(split))),
+                        {}
+                    );
 
                     const expandOptions = this.parseExpand(queryPart['$expand'] as string | null);
 
